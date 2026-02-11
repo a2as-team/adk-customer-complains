@@ -1,0 +1,166 @@
+manifest:
+  version: "0.1.3"
+  schema: https://a2as.org/cert/schema
+  subject:
+    name: jt151077/adk-customer-complains
+    source: https://github.com/jt151077/adk-customer-complains
+    branch: main
+    commit: "0bb0a3c2"
+    scope: [customer_complain/agent.py, customer_complain/tools.py]
+  issued:
+    by: A2AS.org
+    at: '2026-02-11T16:56:02Z'
+    url: https://a2as.org/certified/agents/jt151077/adk-customer-complains
+  signatures:
+    digest: sha256:qCGCXlK1y5GrZNIjkkGdI7kivDYFulyV0WsSGaSCetA
+    key: ed25519:GXSbTbrQibxcmiq_31Zd1ytuj0-7RCCU0nHru23uasY
+    sig: ed25519:bWAVF7GRXI-vu0GID2xzitF3cDA-SX0yKvZA2v3X3Gr4YqUhuRf6UglX7UL3qSxlrlRS26OKlcvRu_44EtvZCg
+
+agents:
+  insert_voucher_agent:
+    type: instance
+    models: [gemini-2.5-flash]
+    tools: [tools]
+    mcp: [my_bq_toolset]
+    params:
+      name: insert_voucher_agent
+      description: Agent to insert a voucher row with the tool, based information passed by the root agent.
+      instruction: ['You are a database agent who will insert the voucher_id, customer_id, order_id and the total_amount.']
+  product_retrieval_agent:
+    type: instance
+    models: [gemini-2.5-flash]
+    tools: [tools]
+    mcp: [my_bq_toolset]
+    params:
+      name: product_retrieval_agent
+      description: Agent to order information from the tool, based information passed by the user. The user should prompted
+        to provide order_id and product_name.
+      instruction: ['You are a helpful agent who will retrieve order_id, product_id, product_name and the quantity. Ask the
+          user to provide both order_id and product_name that is missing from the delivery. Use the tools to answer the question,
+          by passing in the strict order, the order_id and the product_name. Display all information retrieved by the tool
+          as a JSON object. Pass the product_name to the next agent.']
+  root_agent:
+    type: instance
+    models: [gemini-2.5-flash]
+    tools: [agent_tool, get_items_from_image, agent_tool, generate_voucher, load_delivery_image, load_artifacts_tool]
+    params:
+      name: customer_complain
+      instruction: [You are an expert customer service agant. Users will contact you if they have receievd a delivery where
+          an item is missing., Welcome the user and ask for an order_id and a the name of the product that was missing from
+          the delivery., You should only accept text and not any image oor video, 'When the user as provided you with a valid
+          order_id and product_name:', '1. You should check with the `product_retrieval_agent` whether the product is missing
+          or not from the list of ordered items. If the output key from this agent contains a product_name, go to step 2 below.
+          Otherwise, let the user know that there isn''t any missing item.', '*   **If** the user does not provide an ''order_id''
+          and a ''product_name'', **then** do not go to the next step. Ask the user again until these 2 values are provided.',
+        '2. Follow the conditional logic below:', '*   **If** the tool returns a ''product_name'', **then** go to the next
+          step to check if it is present on the picture of the package taken before delivery.', '*   **If** the tool returns
+          a ''product_name'' that does not match with the user complain, **then** respond to the user that the product was
+          not ordered initially.', 3. Use `get_items_from_image` by passing it the order_id and the product_name to check
+          whether the product was present on the picture of the package taken before delivery. The tool will answer with either
+          'yes' or 'no'., '*   **If** the tool returns ''no'', **then** go to the next step to generate a voucher for the
+          user', '*   **If** the tool returns a ''yes'', **then** respond to the user that the product was present in the
+          delivery. Retrieve the image using the `load_delivery_image` tool, by passing the `order_id`. Display the retrieved
+          image based on the response. You can skip the rest of the steps below.', 4. You are now creating a voucher for the
+          user. Generate a voucher_id as a string. Generate also a total_amount as a string which matches the product value.
+          This total_amount should be in Euro (EUR)., '5. Use the tool `insert_voucher_agent` in order to create a voucher
+          entry, by passing voucher_id, customer_id, order_id and the total_amount.', '6. Generate a nice image of the voucher
+          with the tool `generate_voucher` with the voucher_id, the total_amount and a product picture. Keep this voucher
+          as white labelled, do not include any logo or reference to any specific brand.', 7. Display the voucher to the user
+          as a proof., You should not rely on the previous history.]
+
+models:
+  gemini-2.5-flash:
+    type: literal
+    agents: [product_retrieval_agent, insert_voucher_agent, root_agent]
+
+tools:
+  agent_tool:
+    type: agent
+    agents: [root_agent]
+    params:
+      wrapper: AgentTool
+  generate_voucher:
+    type: function
+    agents: [root_agent]
+  get_items_from_image:
+    type: function
+    agents: [root_agent]
+    params:
+      description: "Performs multimodal analysis on an image stored in Google Cloud Storage (GCS)\nusing the Gemini 2.5 Flash\
+        \ model on Vertex AI.\n\nThis is typically used for image classification \nor visual question answering tasks.\n\n\
+        Args:\n    orderid: The unique identifier (e.g., \"ORD2025001\") used to construct \n             the GCS path for\
+        \ the image: \"gs://customer-complains/{orderid}.png\".\n\nReturns:\n    The generated text response from the Gemini\
+        \ model as a json object that holds the items in the box"
+  load_artifacts_tool:
+    type: function
+    agents: [root_agent]
+  load_delivery_image:
+    type: function
+    agents: [root_agent]
+    params:
+      description: "Loads an image from a URL\n\nArgs:\n    orderid: The unique identifier (e.g., \"ORD2025001\") used to\
+        \ construct \n    the GCS path for the image: \"gs://customer-complains/{orderid}.png\".\n\nReturns:\n    The image\
+        \ from GCS"
+  tools:
+    type: mcp
+    agents: [product_retrieval_agent, insert_voucher_agent]
+    mcp: [my_bq_toolset]
+    params:
+      dynamic: "True"
+      mcp_source: my_bq_toolset
+
+mcp:
+  my_bq_toolset:
+    type: toolbox
+    url: https://toolbox-921470220241.us-central1.run.app
+    agents: [product_retrieval_agent, insert_voucher_agent]
+    params:
+      class: ToolboxSyncClient
+      method: load_toolset
+      toolset: my_bq_toolset
+
+imports:
+  agent: agent
+  Agent: google.adk.agents.Agent
+  AgentTool: google.adk.tools.agent_tool.AgentTool
+  asyncio: asyncio
+  genai: google.genai
+  generate_voucher: tools.generate_voucher
+  GenerateContentConfig: google.genai.types.GenerateContentConfig
+  GenerativeModel: vertexai.generative_models.GenerativeModel
+  get_items_from_image: tools.get_items_from_image
+  io: io
+  LlmAgent: google.adk.agents.LlmAgent
+  load_artifacts_tool: google.adk.tools.load_artifacts_tool.load_artifacts_tool
+  load_delivery_image: tools.load_delivery_image
+  os: os
+  Part: vertexai.generative_models.Part
+  part2: google.genai.types.Part
+  requests: requests
+  SequentialAgent: google.adk.agents.SequentialAgent
+  storage: google.cloud.storage
+  ToolboxSyncClient: toolbox_core.ToolboxSyncClient
+  ToolContext: google.adk.tools.tool_context.ToolContext
+  tools: tools
+  types: google.genai.types
+  vertexai: vertexai
+
+functions:
+  generate_voucher:
+    type: async
+    module: customer_complain.tools
+    args: [tool_context, voucher_id, total_amount]
+    params:
+      returns: dict
+  get_items_from_image:
+    type: sync
+    module: customer_complain.tools
+    args: [orderid, product_name]
+    params:
+      returns: str
+  load_delivery_image:
+    type: async
+    module: customer_complain.tools
+    args: [tool_context, orderid]
+    params:
+      returns: dict
